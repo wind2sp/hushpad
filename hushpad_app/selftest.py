@@ -416,7 +416,8 @@ def run() -> int:
                 b = b.next()
             assert len(fmts) == 2 and all(f.hasProperty(QTextFormat.ImageMaxWidth) for f in fmts), "image max width not set"
             assert fmts[1].width() <= 900 * 1000 / 3000 + 1, "tall image not limited"
-            assert data_url_to_image(fmts[0].name()).width() == 3000, "image resolution changed"
+            from .editors import image_of
+            assert image_of(fmts[0].name()).width() == 3000, "image resolution changed"
             c = QTextCursor(doc)
             c.setPosition(0)
             c.setPosition(1, QTextCursor.KeepAnchor)
@@ -432,6 +433,63 @@ def run() -> int:
             w.close()
         return "Ctrl+wheel zoom, large images fit, resolution kept"
     check("zoom and image fit", zoom_and_fit)
+
+    def big_image_speed():
+        """큰 그림을 복사해 붙여도 입력이 버벅이지 않는다 (편집기 안에서는 짧은 그림 이름, 저장은 원본 data URL)."""
+        import time as _t
+        from .window import MainWindow
+        from PySide6.QtGui import QIcon, QTextCursor, QKeyEvent
+        from PySide6.QtCore import QEvent, Qt
+        from .editors import IMG_KEY_MIME
+        from PySide6.QtWidgets import QTextEdit
+        cfg = Config()
+        cfg["open_tabs"] = []
+        cfg.save = lambda: None
+        w = MainWindow(st, cfg, QIcon())
+        try:
+            w.resize(900, 700)
+            w.show()
+            n = st.create(kind="rich", text="")
+            w.open_note(n.id)
+            t = w._cur_tab()
+            ed = t.edit
+            img = QImage(2400, 1600, QImage.Format_RGB32)
+            mv = memoryview(img.bits()).cast("B")
+            mv[:] = (bytes(range(256)) * (len(mv) // 256 + 1))[:len(mv)]
+            ed.insert_image(img)
+            assert "data:image" not in QTextEdit.toHtml(ed), "long image name kept inside the editor"
+            c = QTextCursor(ed.document())
+            c.setPosition(ed.toPlainText().index("￼"))
+            c.movePosition(QTextCursor.Right, QTextCursor.KeepAnchor)
+            ed.setTextCursor(c)
+            md = ed.createMimeDataFromSelection()
+            assert md.hasImage() and md.hasFormat(IMG_KEY_MIME), "copied image formats"
+            c.movePosition(QTextCursor.End)
+            ed.setTextCursor(c)
+            t0 = _t.perf_counter()
+            ed.insertFromMimeData(md)
+            for ch in "abcdefghij":
+                ed.keyPressEvent(QKeyEvent(QEvent.KeyPress, 0, Qt.NoModifier, ch))
+                ed.viewport().repaint()
+            dt = _t.perf_counter() - t0
+            assert dt < 1.0, f"paste + typing took {dt:.2f}s"
+            t.dirty = True
+            t.save()
+            html = st.notes[n.id].html
+            assert html.count("data:image/png;base64,") == 2 and "hpimg:" not in html, "saved html lost image data"
+            ed.setHtml(html)
+            imgs = ed._images_in_selection(_select_all(ed))
+            assert len(imgs) == 2 and all(i.convertToFormat(img.format()) == img for i in imgs), "image changed after reload"
+        finally:
+            w.close()
+        return f"paste + 10 keys {dt * 1000:.0f} ms, original kept"
+
+    def _select_all(ed):
+        from PySide6.QtGui import QTextCursor
+        c = QTextCursor(ed.document())
+        c.select(QTextCursor.Document)
+        return c
+    check("large image paste speed", big_image_speed)
 
     def formatting_todo_star():
         """오른쪽 클릭 서식·할 일 목록, 별표, 분류 색 (예전 버전과 같은 파일 형식 유지)."""

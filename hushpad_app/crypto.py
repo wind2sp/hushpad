@@ -35,7 +35,9 @@ class DecryptError(Exception):
 # ---------------------------------------------------------------- AES-GCM
 def seal(key: bytes, data: bytes, aad: bytes = b"note") -> bytes:
     nonce = os.urandom(12)
-    return MAGIC + nonce + AESGCM(key).encrypt(nonce, zlib.compress(data, 6), aad)
+    # 큰 것(그림 든 메모)은 빠른 압축: 그림 데이터는 이미 압축돼 있어 크기 차이는 작고, 저장 때 멈춤이 짧아진다
+    level = 1 if len(data) > 1_000_000 else 6
+    return MAGIC + nonce + AESGCM(key).encrypt(nonce, zlib.compress(data, level), aad)
 
 
 def unseal(key: bytes, blob: bytes, aad: bytes = b"note") -> bytes:

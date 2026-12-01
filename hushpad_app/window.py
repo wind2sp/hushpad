@@ -112,7 +112,8 @@ class NoteTab(QWidget):
         if self.loading:
             return
         self.dirty = True
-        self.timer.start()
+        # 큰 그림이 든 메모는 저장(암호화)에 잠깐 걸리므로, 쓰는 도중에 자꾸 멈추지 않게 조금 더 쉬었을 때 저장
+        self.timer.start(2000 if len(self.note.html) > 1_000_000 else SAVE_DELAY_MS)
         self.win.on_tab_dirty(self)
 
     def collect(self):

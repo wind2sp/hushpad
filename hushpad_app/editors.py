@@ -35,6 +35,54 @@ _REMOTE_IMG = re.compile(r"<img\b[^>]*\bsrc\s*=\s*[\"']?(?:https?:|file:|//)[^>]
 MAX_DISPLAY_W = 900
 MAX_DISPLAY_H = 900   # 세로로 긴 그림(휴대폰 화면 캡처 등)은 이 높이 안으로 줄여 보인다 (원본 해상도는 그대로)
 
+# ---------------------------------------------------------------- 그림 짧은 이름
+# 그림은 메모(HTML)에 data URL(수 MB 글자)로 저장된다. 편집기 안에서도 그 긴 이름을 쓰면 Qt가 화면을 그릴 때마다
+# 그 글자를 주소로 풀어 그림을 찾느라 큰 그림 하나에도 입력이 버벅인다. 그래서 편집기 안에서는 'hpimg:해시' 짧은 이름을 쓰고,
+# 원본 data URL은 여기 둔다 (지우지 않는다: 되돌리기·다른 탭 붙여넣기에 쓰임). 저장·복사할 때 다시 data URL로 바꾼다.
+IMG_SCHEME = "hpimg"
+IMG_KEY_MIME = "application/x-hushpad-image"
+_IMG_DATA: dict[str, str] = {}
+_DATA_SRC = re.compile(r"""(\bsrc\s*=\s*)(["'])(data:image/[^"';,]*;base64,[^"']*)\2""", re.I)
+_KEY_SRC = re.compile(r"""(\bsrc\s*=\s*)(["'])(hpimg:[0-9a-f]{24})\2""")
+_SPACE = re.compile(r"\s")
+
+
+def image_key(data_url: str) -> str:
+    import hashlib
+    if _SPACE.search(data_url):              # 밖에서 붙인 HTML은 base64 사이에 줄바꿈이 있기도 하다
+        data_url = _SPACE.sub("", data_url)
+    key = f"{IMG_SCHEME}:" + hashlib.sha1(data_url.encode("ascii", "ignore")).hexdigest()[:24]
+    _IMG_DATA.setdefault(key, data_url)
+    return key
+
+
+def intern_images(html: str) -> str:
+    """HTML 속 data URL 그림을 짧은 이름으로."""
+    if "data:image" not in html:
+        return html
+    return _DATA_SRC.sub(lambda m: f'{m.group(1)}"{image_key(m.group(3))}"', html)
+
+
+def expand_images(html: str) -> str:
+    """짧은 이름을 원본 data URL로 (저장·복사용)."""
+    if f"{IMG_SCHEME}:" not in html:
+        return html
+    return _KEY_SRC.sub(lambda m: f'{m.group(1)}"{_IMG_DATA.get(m.group(3), m.group(3))}"', html)
+
+
+def image_of(name: str, doc=None) -> QImage | None:
+    """그림 이름(짧은 이름 또는 data URL)의 원본 그림."""
+    if name.startswith(f"{IMG_SCHEME}:"):
+        if doc is not None:
+            from PySide6.QtGui import QTextDocument
+            r = doc.resource(QTextDocument.ImageResource, QUrl(name))
+            if isinstance(r, QPixmap) and not r.isNull():
+                return r.toImage()
+            if isinstance(r, QImage) and not r.isNull():
+                return r
+        name = _IMG_DATA.get(name, "")
+    return data_url_to_image(name)
+
 
 def mono_font(pt: int) -> QFont:
     from .theme import code_families
@@ -154,6 +202,19 @@ class RichEdit(_CopyMixin, QTextEdit):
     def retheme(self):
         pass
 
+    # ------------------------------------------------ 그림 이름 (짧은 이름 ↔ data URL)
+    def setHtml(self, html: str) -> None:
+        super().setHtml(intern_images(html))
+
+    def toHtml(self) -> str:
+        return expand_images(super().toHtml())
+
+    def loadResource(self, rtype, url):
+        if url.scheme() == IMG_SCHEME:
+            img = image_of(url.toString())
+            return QPixmap.fromImage(img) if img is not None else QPixmap()
+        return super().loadResource(rtype, url)
+
     def comfy(self):
         """줄 간격을 넉넉하게 (본문 150%)."""
         from PySide6.QtGui import QTextBlockFormat
@@ -185,6 +246,12 @@ class RichEdit(_CopyMixin, QTextEdit):
         if self.host.plain_paste_now():
             self.insert_plain(src.text())
             return
+        if src.hasFormat(IMG_KEY_MIME):
+            # 이 프로그램에서 복사한 그림: 이미 가진 원본을 그대로 넣는다 (다시 PNG로 만들지 않아 바로 붙는다)
+            key = bytes(src.data(IMG_KEY_MIME)).decode("ascii", "ignore")
+            if key in _IMG_DATA:
+                self.insert_image_key(key)
+                return
         if src.hasImage() and not (src.hasText() and src.text().strip()):
             img = QImage(src.imageData())
             if not img.isNull():
@@ -192,7 +259,7 @@ class RichEdit(_CopyMixin, QTextEdit):
                 return
         if src.hasHtml():
             md = QMimeData()
-            md.setHtml(_REMOTE_IMG.sub("", src.html()))  # 인터넷 그림 주소는 열 수 없어 빈 칸이 되므로 뺌
+            md.setHtml(intern_images(_REMOTE_IMG.sub("", src.html())))  # 인터넷 그림 주소는 열 수 없어 빈 칸이 되므로 뺌
             if src.hasText():
                 md.setText(src.text())
             super().insertFromMimeData(md)
@@ -211,7 +278,7 @@ class RichEdit(_CopyMixin, QTextEdit):
         폭은 메모 칸 안(최대 100%), 세로로 긴 그림은 높이 MAX_DISPLAY_H 안. 바꿀 것이 있으면 True."""
         w, h = fmt.width(), fmt.height()
         if not (w > 0 and h > 0):
-            img = data_url_to_image(fmt.name())
+            img = image_of(fmt.name())
             if img is None or img.isNull():
                 return False
             dpr = img.devicePixelRatio() or 1
@@ -273,11 +340,24 @@ class RichEdit(_CopyMixin, QTextEdit):
         self.setTextCursor(c)
 
     def insert_image(self, img: QImage, href: str = "") -> None:
+        key = image_key(image_to_data_url(img))
+        self._add_image_resource(key, img)
+        self.insert_image_key(key, img, href)
+
+    def _add_image_resource(self, key: str, img: QImage) -> None:
+        from PySide6.QtGui import QTextDocument
+        self.document().addResource(QTextDocument.ImageResource, QUrl(key), QPixmap.fromImage(img))
+
+    def insert_image_key(self, key: str, img: QImage | None = None, href: str = "") -> None:
+        if img is None:
+            img = image_of(key, self.document())
+            if img is None:
+                return
         dpr = img.devicePixelRatio() or 1
         w, h = img.width() / dpr, img.height() / dpr
         disp_w = min(w, MAX_DISPLAY_W)
         fmt = QTextImageFormat()
-        fmt.setName(image_to_data_url(img))
+        fmt.setName(key)
         fmt.setWidth(disp_w)
         fmt.setHeight(h * disp_w / w if w else h)
         if href:
@@ -299,17 +379,20 @@ class RichEdit(_CopyMixin, QTextEdit):
         # 그래서 내용을 새 QMimeData에 옮겨 담는다.
         src = super().createMimeDataFromSelection()
         c = self.textCursor()
-        imgs = self._images_in_selection(c)
+        names = self._image_names_in_selection(c)
         text = src.text().replace("￼", "")
         md = QMimeData()
-        if imgs and not text.strip():
+        if names and not text.strip():
             # 그림만 골랐으면 그림으로만 복사한다. 글자 칸이 있으면 메신저·메일이 빈 글자를 붙여 넣는다.
-            md.setImageData(imgs[0])
-            if len(imgs) > 1:
-                md.setHtml(src.html())
-
+            img = image_of(names[0], self.document())
+            if img is not None:
+                md.setImageData(img)
+            if len(names) > 1:
+                md.setHtml(expand_images(src.html()))
+            elif names[0].startswith(f"{IMG_SCHEME}:"):
+                md.setData(IMG_KEY_MIME, names[0].encode("ascii"))   # 이 프로그램에 다시 붙일 때 바로
         else:
-            md.setHtml(src.html())
+            md.setHtml(expand_images(src.html()))
             md.setText(text)
         if self.host.cfg["clip_private"]:
             mark_private(md)
@@ -317,6 +400,14 @@ class RichEdit(_CopyMixin, QTextEdit):
 
     def _images_in_selection(self, c: QTextCursor) -> list:
         """선택 안의 그림(동영상 미리보기 포함)을 차례대로."""
+        out = []
+        for name in self._image_names_in_selection(c):
+            img = image_of(name, self.document())
+            if img is not None:
+                out.append(img)
+        return out
+
+    def _image_names_in_selection(self, c: QTextCursor) -> list:
         out = []
         if not c.hasSelection():
             return out
@@ -329,9 +420,7 @@ class RichEdit(_CopyMixin, QTextEdit):
                 if frag.position() + frag.length() > start and frag.position() < end:
                     f = frag.charFormat()
                     if f.isImageFormat():
-                        img = data_url_to_image(f.toImageFormat().name())
-                        if img is not None:
-                            out.extend([img] * min(frag.length(), end - max(start, frag.position())))
+                        out.extend([f.toImageFormat().name()] * min(frag.length(), end - max(start, frag.position())))
                 it += 1
             block = block.next()
         return out
@@ -457,7 +546,7 @@ class RichEdit(_CopyMixin, QTextEdit):
                 mid = href.split(":", 1)[1]
                 menu.addAction(tr("ed.play"), lambda: self.play_video.emit(mid))
                 menu.addAction(tr("ed.save_video"), lambda: self.host.export_video(mid))
-            img = data_url_to_image(f.name())
+            img = image_of(f.name(), self.document())
             if img is not None:
                 menu.addAction(tr("ed.copy_image"), lambda: self.host.copy_image(img))
                 menu.addAction(tr("ed.save_image"), lambda: self._save_image(img))

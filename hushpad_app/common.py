@@ -167,7 +167,8 @@ def image_to_data_url(img: QImage, fmt: str = "PNG") -> str:
     ba = QByteArray()
     buf = QBuffer(ba)
     buf.open(QIODevice.WriteOnly)
-    img.save(buf, fmt)
+    # PNG 품질 50 = 압축 단계만 낮춤 (손실 없음). 기본값은 큰 그림에서 몇 초~수십 초 걸려 붙여넣기가 멈춘 듯 보였다.
+    img.save(buf, fmt, 50 if fmt.upper() == "PNG" else -1)
     mime = "image/png" if fmt.upper() == "PNG" else "image/jpeg"
     return f"data:{mime};base64," + base64.b64encode(bytes(ba)).decode("ascii")
 
