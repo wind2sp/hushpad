@@ -499,7 +499,8 @@ class MainWindow(QMainWindow):
         if plat.NOTEPAD_IMPORT_SUPPORTED:
             self._act(m, tr("act.import_notepad"), self.import_notepad)
         self._act(m, tr("act.import_files"), self._import_files_dialog)
-        self._act(m, tr("act.export_sel"), lambda: self.export_notes(self.selected_ids() or self._cur_ids()))
+        self.a_export = self._act(m, tr("act.export_sel"),
+                                  lambda: self.export_notes(self.selected_ids() or self._cur_ids()), "Ctrl+Shift+E")
         m.addSeparator()
         self._act(m, tr("act.open_folder"), lambda: plat.open_path(self.store.folder))
         self._act(m, tr("act.change_folder"), self.change_folder)
@@ -537,6 +538,7 @@ class MainWindow(QMainWindow):
         self._act(m, tr("act.secret"), lambda: self.toggle_secret(self.selected_ids() or self._cur_ids()))
         self._act(m, tr("act.convert"), self.convert_kind)
         self._act(m, tr("act.history"), lambda: self.show_history(self._cur_id()), "Ctrl+Shift+H")
+        m.addAction(self.a_export)
         m.addSeparator()
         self._act(m, tr("act.merge"), lambda: self.merge(self.selected_ids()), "Ctrl+Shift+M")
         self._act(m, tr("act.trash"), lambda: self.trash_ids(self.selected_ids() if self.tree.hasFocus()
@@ -1247,6 +1249,7 @@ class MainWindow(QMainWindow):
         m.addAction(tr("act.rename"), lambda: self.rename_note(nid))
         m.addAction(tr("act.set_cat"), lambda: self.pick_category([nid]))
         m.addAction(tr("act.history"), lambda: self.show_history(nid))
+        m.addAction(tr("lm.export"), lambda: self.export_notes([nid]))
         m.addSeparator()
         m.addAction(tr("tabm.close"), lambda: self.close_tab(self._tab_index(nid)))
         m.addAction(tr("tabm.close_others"), lambda: self._close_others(nid))
