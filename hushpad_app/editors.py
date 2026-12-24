@@ -84,6 +84,32 @@ def image_of(name: str, doc=None) -> QImage | None:
     return data_url_to_image(name)
 
 
+def set_wrap(ed, on: bool) -> None:
+    """자동 줄 바꿈. 서식 메모는 끌 때도 배치 폭은 칸 폭으로 두고 글만 줄을 바꾸지 않는다.
+    LineWrapMode.NoWrap이면 배치 폭이 0이라 '칸 폭의 100%'로 맞춘 그림이 크기 0으로 사라진다."""
+    if isinstance(ed, QTextEdit):
+        from PySide6.QtGui import QTextOption
+        ed.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
+        ed.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere if on else QTextOption.WrapMode.NoWrap)
+    else:
+        ed.setLineWrapMode(ed.LineWrapMode.WidgetWidth if on else ed.LineWrapMode.NoWrap)
+
+
+def _mark_own_image(md: QMimeData, key: str) -> None:
+    """이 프로그램에서 복사한 그림이라는 표시. Windows에서는 복사한 QMimeData를 그대로 돌려받으므로
+    속성으로만 달아 다른 프로그램에 넘어가는 형식을 늘리지 않는다."""
+    if plat.IS_WIN:
+        md.setProperty(IMG_KEY_MIME, key)
+    else:
+        md.setData(IMG_KEY_MIME, key.encode("ascii"))
+
+
+def _own_image_key(md: QMimeData) -> str:
+    if md.hasFormat(IMG_KEY_MIME):
+        return bytes(md.data(IMG_KEY_MIME)).decode("ascii", "ignore")
+    return md.property(IMG_KEY_MIME) or ""
+
+
 def mono_font(pt: int) -> QFont:
     from .theme import code_families
     f = QFont()
@@ -195,6 +221,22 @@ class RichEdit(_CopyMixin, QTextEdit):
         m = self.viewportMargins()
         if m.left() != side:
             self.setViewportMargins(side, 22, side, 0)
+        self._sync_width()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._sync_width()
+
+    def _sync_width(self) -> None:
+        """글과 그림을 지금 보이는 칸 폭으로 배치한다. 여백·세로 스크롤 막대가 생기며 칸이 좁아질 때
+        Qt가 좁아지기 전 폭으로 배치한 채 두는 일이 있어, 큰 그림의 오른쪽이 잘려 보였다."""
+        if self.lineWrapMode() != QTextEdit.LineWrapMode.WidgetWidth:
+            return
+        for _ in range(3):                          # 배치가 바뀌며 스크롤 막대가 생기거나 없어질 수 있다
+            vw = self.viewport().width()
+            if vw <= 0 or abs(self.document().textWidth() - vw) < 1:
+                return
+            self.document().setTextWidth(vw)
 
     def paintEvent(self, e):
         super().paintEvent(e)
@@ -246,12 +288,11 @@ class RichEdit(_CopyMixin, QTextEdit):
         if self.host.plain_paste_now():
             self.insert_plain(src.text())
             return
-        if src.hasFormat(IMG_KEY_MIME):
+        key = _own_image_key(src)
+        if key in _IMG_DATA:
             # 이 프로그램에서 복사한 그림: 이미 가진 원본을 그대로 넣는다 (다시 PNG로 만들지 않아 바로 붙는다)
-            key = bytes(src.data(IMG_KEY_MIME)).decode("ascii", "ignore")
-            if key in _IMG_DATA:
-                self.insert_image_key(key)
-                return
+            self.insert_image_key(key)
+            return
         if src.hasImage() and not (src.hasText() and src.text().strip()):
             img = QImage(src.imageData())
             if not img.isNull():
@@ -390,7 +431,7 @@ class RichEdit(_CopyMixin, QTextEdit):
             if len(names) > 1:
                 md.setHtml(expand_images(src.html()))
             elif names[0].startswith(f"{IMG_SCHEME}:"):
-                md.setData(IMG_KEY_MIME, names[0].encode("ascii"))   # 이 프로그램에 다시 붙일 때 바로
+                _mark_own_image(md, names[0])       # 이 프로그램에 다시 붙일 때 바로
         else:
             md.setHtml(expand_images(src.html()))
             md.setText(text)
@@ -481,7 +522,8 @@ class RichEdit(_CopyMixin, QTextEdit):
                 md = self.createMimeDataFromSelection()
                 imgs = self._images_in_selection(self.textCursor())
                 # 끌 때만 파일로도 준다 (클립보드에 파일을 넣으면 파일 경로가 글자로도 붙어 메신저에 경로가 들어감)
-                urls = share_image_files(imgs)
+                urls = share_image_files([_IMG_DATA.get(n, n) for n in
+                                          self._image_names_in_selection(self.textCursor())])
                 if urls:
                     md.setUrls(urls)
                 drag = QDrag(self)

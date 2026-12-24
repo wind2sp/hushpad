@@ -110,8 +110,13 @@ def cleanup_share_files(max_age: float = 0) -> None:
             pass
 
 
+_RAW_EXT = {"data:image/png": ".png", "data:image/jpeg": ".jpg", "data:image/jpg": ".jpg", "data:image/gif": ".gif"}
+
+
 def share_image_files(imgs: list) -> list:
-    """그림들을 임시 PNG로 저장하고 그 파일 주소(QUrl) 목록을 돌려준다. 실패하면 빈 목록."""
+    """그림들을 임시 파일로 저장하고 그 파일 주소(QUrl) 목록을 돌려준다. 실패하면 빈 목록.
+    data URL을 주면 메모에 든 원본 바이트를 그대로 쓴다. 다시 압축하면 큰 그림은 1초 넘게 걸려
+    그 사이 마우스를 놓으면 끌기가 시작되지 않는다."""
     from PySide6.QtCore import QUrl
     cleanup_share_files(SHARE_KEEP_SEC)
     try:
@@ -121,13 +126,29 @@ def share_image_files(imgs: list) -> list:
     stamp = time.strftime("%Y%m%d-%H%M%S")
     urls = []
     for i, img in enumerate(imgs):
-        name = f"image-{stamp}" + (f"-{i + 1}" if len(imgs) > 1 else "") + ".png"
+        ext, raw = ".png", None
+        if isinstance(img, str):
+            head, _, body = img.partition(",")
+            ext = _RAW_EXT.get(head.split(";", 1)[0].lower(), "")
+            if ext:
+                raw = base64.b64decode(body)
+            else:                                   # 웹에서 붙인 webp 등: 어디서나 받는 PNG로
+                ext, img = ".png", data_url_to_image(img)
+                if img is None:
+                    continue
+        name = f"image-{stamp}" + (f"-{i + 1}" if len(imgs) > 1 else "") + ext
         f = SHARE_DIR / name
         n = 2
         while f.exists():
-            f = SHARE_DIR / name.replace(".png", f"_{n}.png")
+            f = SHARE_DIR / name.replace(ext, f"_{n}{ext}")
             n += 1
-        if img.save(str(f), "PNG"):
+        if raw is not None:
+            try:
+                f.write_bytes(raw)
+            except OSError:
+                continue
+            urls.append(QUrl.fromLocalFile(str(f)))
+        elif img.save(str(f), "PNG", 50):
             urls.append(QUrl.fromLocalFile(str(f)))
     return urls
 

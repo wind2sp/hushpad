@@ -23,7 +23,7 @@ from .common import (APP_NAME, DEFAULTS, LOCAL_DIR, cleanup_share_files, exclude
                      set_clipboard, text_mime)
 from .i18n import tr
 from .dialogs import HistoryDialog, ImportDialog, PassphraseDialog, RemoteViewDialog, SetupDialog
-from .editors import CodeEdit, RichEdit, body_font, mono_font
+from .editors import CodeEdit, RichEdit, body_font, mono_font, set_wrap
 
 # 분류 색 (이름은 locales의 color.*)
 CAT_COLORS = (("red", "#e5484d"), ("orange", "#f76b15"), ("yellow", "#e2b600"), ("green", "#30a46c"),
@@ -71,8 +71,7 @@ class NoteTab(QWidget):
         else:
             self.edit = RichEdit(self.win)
             self.edit.play_video.connect(self.win.play_video)
-        self.edit.setLineWrapMode(self.edit.LineWrapMode.WidgetWidth if self.win.cfg["wrap"]
-                                  else self.edit.LineWrapMode.NoWrap)
+        set_wrap(self.edit, self.win.cfg["wrap"])
         self.stack.addWidget(self.edit)
         self.stack.addWidget(self.plain_view)
         self.stack.addWidget(self.cover)
@@ -1943,7 +1942,7 @@ class MainWindow(QMainWindow):
         self.cfg["wrap"] = on
         for i in range(self.tabs.count()):
             ed = self.tabs.widget(i).edit
-            ed.setLineWrapMode(ed.LineWrapMode.WidgetWidth if on else ed.LineWrapMode.NoWrap)
+            set_wrap(ed, on)
 
     def zoom(self, d):
         """편집기의 Ctrl+휠·터치패드 확대/축소."""

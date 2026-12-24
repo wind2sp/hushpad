@@ -380,7 +380,7 @@ def run() -> int:
         from PySide6.QtGui import QIcon, QColor, QWheelEvent, QTextCursor
         from PySide6.QtCore import QPoint, QPointF, Qt
         from PySide6.QtGui import QTextFormat
-        from .common import DEFAULTS, data_url_to_image
+        from .common import DEFAULTS, image_to_data_url
         cfg = Config()
         cfg["open_tabs"] = []
         cfg.save = lambda: None
@@ -429,6 +429,45 @@ def run() -> int:
             ed.setHtml(html)
             assert ed.fit_images() in (0, 2), "fit on reload failed"
             assert ed.fit_images() == 0, "fit not idempotent"
+            # 긴 메모(세로 스크롤)를 다시 열어도 지금 칸 폭으로 배치한다 (좁아지기 전 폭으로 남아 그림 오른쪽이 잘렸다)
+            from PySide6.QtWidgets import QApplication
+            w.resize(1100, 800)
+            w.show()
+            long = st.create(kind="rich", text="line\n" * 60)
+            w.open_note(long.id)
+            c = w._cur_tab().edit.textCursor()
+            c.movePosition(QTextCursor.End)
+            w._cur_tab().edit.setTextCursor(c)
+            w._cur_tab().edit.insert_image(img)
+            w._cur_tab().save()
+            w.close_tab(w.tabs.currentIndex())
+            w.open_note(long.id)
+            for _ in range(10):
+                QApplication.processEvents()
+            ed = w._cur_tab().edit
+            assert abs(ed.document().textWidth() - ed.viewport().width()) < 1, "image laid out wider than the note"
+            # 자동 줄 바꿈을 꺼도 그림이 칸 안에 보이고, 긴 글줄은 바꾸지 않는다
+            from .editors import set_wrap
+            set_wrap(ed, False)
+            QApplication.processEvents()
+            at = ed.toPlainText().index("￼")
+            c = ed.textCursor()
+            c.setPosition(at)
+            left = ed.cursorRect(c).left()
+            c.setPosition(at + 1)
+            shown = ed.cursorRect(c).left() - left
+            assert 0 < shown <= ed.viewport().width(), f"image not visible with wrap off ({shown}px)"
+            c.setPosition(0)
+            c.insertText("word " * 200)
+            assert ed.document().begin().layout().lineCount() == 1, "text wrapped with wrap off"
+            # 끌어 낼 때는 메모에 든 원본 바이트 그대로 파일로
+            from .common import cleanup_share_files, share_image_files
+            import base64
+            png = image_to_data_url(img)
+            f = Path(share_image_files([png])[0].toLocalFile())
+            same = f.read_bytes() == base64.b64decode(png.split(",", 1)[1])
+            cleanup_share_files()
+            assert same, "dragged file differs from the stored image"
         finally:
             w.close()
         return "Ctrl+wheel zoom, large images fit, resolution kept"
@@ -440,7 +479,7 @@ def run() -> int:
         from .window import MainWindow
         from PySide6.QtGui import QIcon, QTextCursor, QKeyEvent
         from PySide6.QtCore import QEvent, Qt
-        from .editors import IMG_KEY_MIME
+        from .editors import _own_image_key
         from PySide6.QtWidgets import QTextEdit
         cfg = Config()
         cfg["open_tabs"] = []
@@ -463,7 +502,7 @@ def run() -> int:
             c.movePosition(QTextCursor.Right, QTextCursor.KeepAnchor)
             ed.setTextCursor(c)
             md = ed.createMimeDataFromSelection()
-            assert md.hasImage() and md.hasFormat(IMG_KEY_MIME), "copied image formats"
+            assert md.hasImage() and _own_image_key(md), "copied image formats"
             c.movePosition(QTextCursor.End)
             ed.setTextCursor(c)
             t0 = _t.perf_counter()
