@@ -761,6 +761,14 @@ class MainWindow(QMainWindow):
             exclude_from_capture(self, True)
         if not self.native.active:
             self._register_hotkeys()
+        if not plat.IS_MAC and not e.spontaneous():
+            for ms in (500, 3000):
+                QTimer.singleShot(ms, self, self._refresh_taskbar_icon)
+
+    def _refresh_taskbar_icon(self):
+        """작업 표시줄에 아이콘을 다시 알린다. 업데이트 직후처럼 첫 실행이 느리면 창이 뜬 순간 윈도우의
+        아이콘 요청에 답하지 못하고, 그러면 작업 표시줄이 기본 프로그램 그림을 계속 쓴다."""
+        self.setWindowIcon(self.windowIcon())
 
     # ------------------------------------------------------------ 전역 단축키 (plat.Integration)
     def _register_hotkeys(self):
