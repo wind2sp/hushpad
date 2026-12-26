@@ -1,6 +1,6 @@
 {
-  "version": "1.0.10",
-  "releaseDate": "2026-12-24",
+  "version": "1.0.11",
+  "releaseDate": "2026-12-26",
   "public": true,
   "repoUrl": "https://github.com/wind2sp/hushpad",
   "releaseUrl": "https://github.com/wind2sp/hushpad/releases/latest",
@@ -10,19 +10,19 @@
       "url": "https://github.com/wind2sp/hushpad/releases/latest/download/Hushpad-win64-setup.exe",
       "fileName": "Hushpad-win64-setup.exe",
       "size": "33.4 MB",
-      "sha256": "0810f2c672cfb405a195c7f53ad48d7e26923dc5a6d4906fef81ae7f0e671795"
+      "sha256": "c47ee8fb19cd7ee23c8ea820109c56eac3922556ecd61e6562ec05929a4d481d"
     },
     "win": {
       "url": "https://github.com/wind2sp/hushpad/releases/latest/download/Hushpad-win64.zip",
       "fileName": "Hushpad-win64.zip",
       "size": "45.9 MB",
-      "sha256": "d9cd86efda0d714184f3f7de4cf0ab8ac68b6a84a637d963d7ff98a0d81dc82f"
+      "sha256": "4664b7d5d5f536b8e675ba56af6ef64ae359992ba71a7e842fa5407d6f0770a5"
     },
     "mac": {
       "url": "https://github.com/wind2sp/hushpad/releases/latest/download/Hushpad-macos-arm64.zip",
       "fileName": "Hushpad-macos-arm64.zip",
       "size": "45.2 MB",
-      "sha256": "a5ac12aee30032b03fb6bdcf2e78539f8dbc78ca27d0704a65409d9584e7bf4f"
+      "sha256": "9bc1409e0c5cfd0645107fb2bda2b0046d8e9d3937b329c7293e62e931456ed1"
     }
   }
 }
