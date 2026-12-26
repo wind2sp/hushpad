@@ -482,7 +482,7 @@ def run() -> int:
         cfg["font_pt"] = 11
         cfg.save = lambda: None
         w = MainWindow(st, cfg, QIcon())
-        line = "Hello text size 0123456789"
+        line = "Text size 12"      # 짧게: 글꼴이 없는 빌드 PC에서는 글자가 넓게 그려져 줄이 넘어간다
 
         def spin():
             for _ in range(5):
