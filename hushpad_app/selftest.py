@@ -473,6 +473,81 @@ def run() -> int:
         return "Ctrl+wheel zoom, large images fit, resolution kept"
     check("zoom and image fit", zoom_and_fit)
 
+    def text_size():
+        """글자 크기: 다시 연 메모·크기가 정해진 글도 실제로 커지는지 그려진 폭으로 본다. 고른 글만 크기 바꾸기."""
+        from .window import MainWindow
+        from PySide6.QtGui import QIcon, QTextCursor
+        cfg = Config()
+        cfg["open_tabs"] = []
+        cfg["font_pt"] = 11
+        cfg.save = lambda: None
+        w = MainWindow(st, cfg, QIcon())
+        line = "Hello text size 0123456789"
+
+        def spin():
+            for _ in range(5):
+                app.processEvents()
+
+        def width(ed):
+            c = QTextCursor(ed.document())
+            a = ed.cursorRect(c).left()
+            c.movePosition(QTextCursor.EndOfBlock)
+            return ed.cursorRect(c).left() - a
+
+        def reopen(n):
+            t = w._cur_tab()
+            t.dirty = True
+            t.save()
+            w.close_tab(w.tabs.currentIndex())
+            w.open_note(n.id)
+            spin()
+            return w._cur_tab()
+        try:
+            w.resize(1000, 700)
+            w.show()
+            fixed = f'<p><span style="font-size:14px">{line}</span></p>'
+            for name, kind, html in (("rich", "rich", ""), ("fixed size", "rich", fixed), ("text", "text", "")):
+                n = st.create(kind=kind, text=line, html=html)
+                w.open_note(n.id)
+                spin()
+                t = reopen(n)
+                a, before = width(t.edit), t.edit.toPlainText() if kind == "text" else t.edit.toHtml()
+                w._zoom(7)
+                spin()
+                assert width(t.edit) > a * 1.4, f"{name}: reopened note did not get larger ({a} -> {width(t.edit)})"
+                assert not t.dirty, f"{name}: zoom marked the note as changed"
+                big = width(t.edit)
+                t = reopen(n)
+                assert abs(width(t.edit) - big) <= 2, f"{name}: size setting lost when opened ({big} -> {width(t.edit)})"
+                w._zoom(0)
+                spin()
+                assert abs(width(t.edit) - a) <= 2, f"{name}: reset failed"
+                after = t.edit.toPlainText() if kind == "text" else t.edit.toHtml()
+                if name != "rich":
+                    assert before == after, f"{name}: zoom changed the saved content"
+            n = st.create(kind="rich", text=line)
+            w.open_note(n.id)
+            spin()
+            ed = w._cur_tab().edit
+            a = width(ed)
+            ed.selectAll()
+            ed.set_text_size(3)
+            spin()
+            assert width(ed) > a * 1.7 and ed.text_size() == 3, "selected text did not get larger"
+            ed = reopen(n).edit
+            ed.selectAll()
+            assert width(ed) > a * 1.7 and ed.text_size() == 3, "text size not saved"
+            ed.set_text_size(0)
+            spin()
+            assert abs(width(ed) - a) <= 2 and ed.text_size() == 0, "normal size failed"
+            ed.undo()
+            spin()
+            assert width(ed) > a * 1.7, "undo of text size failed"
+        finally:
+            w.close()
+        return "reopened, fixed-size and plain notes zoom; selected text size saved"
+    check("text size", text_size)
+
     def big_image_speed():
         """큰 그림을 복사해 붙여도 입력이 버벅이지 않는다 (편집기 안에서는 짧은 그림 이름, 저장은 원본 data URL)."""
         import time as _t

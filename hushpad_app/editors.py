@@ -11,12 +11,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QMimeData, QRect, QRegularExpression, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QDrag, QPixmap, QFont, QFontDatabase, QImage, QKeySequence, QPainter,
-                           QSyntaxHighlighter, QTextCharFormat, QAction, QIcon, QTextBlockFormat, QTextCursor, QTextFormat, QTextImageFormat, QTextLength,
+                           QSyntaxHighlighter, QTextCharFormat, QAction, QIcon, QTextBlockFormat, QTextCursor, QTextFormat, QTextImageFormat, QTextLayout, QTextLength,
                            QTextListFormat)
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QPlainTextEdit, QTextEdit, QWidget
 
 from . import plat
-from .common import data_url_to_image, image_to_data_url, mark_private, share_image_files
+from .common import DEFAULTS, data_url_to_image, image_to_data_url, mark_private, share_image_files
 from .i18n import tr
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".jfif", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".ico"}
@@ -119,6 +119,14 @@ def mono_font(pt: int) -> QFont:
     return f
 
 
+def keep_font_size(ed, e, pt: int) -> None:
+    """앱 스타일의 글자 크기(13px)가 입혀지면 설정한 글자 크기로 되돌린다 (텍스트 편집기·일반 텍스트 보기)."""
+    if e.type() in (QEvent.FontChange, QEvent.StyleChange, QEvent.Polish):
+        want = mono_font(pt)
+        if ed.font().pointSize() != want.pointSize():
+            ed.setFont(want)
+
+
 def body_font(pt: int) -> QFont:
     from .theme import ui_families
     f = QFont()
@@ -136,6 +144,10 @@ MARK_TEXT = "#202124"     # 형광펜 위 글자는 어두운 테마에서도 �
 # 줄 첫머리에 이렇게 쓰고 스페이스를 누르면 목록으로 바뀐다
 AUTO_LIST = {"[]": "todo", "[ ]": "todo", "- [ ]": "todo", "[x]": "done", "- [x]": "done",
              "-": "bullet", "*": "bullet", "1.": "number"}
+# 오른쪽 클릭 › 글자 크기: 기본 크기에 대한 단계(제목과 같은 방식)라 확대·축소해도 비율이 유지된다
+TEXT_SIZES = (("small", -1), ("normal", 0), ("large", 2), ("xlarge", 3))
+_SIZE_PROPS = (QTextFormat.FontPointSize, QTextFormat.FontPixelSize)
+_BODY_SIZE = re.compile(r"""(<body\b[^>]*?)\bfont-size:\s*[\d.]+p[tx];?""", re.I)
 _UNCHECKED = QTextBlockFormat.MarkerType.Unchecked
 _CHECKED = QTextBlockFormat.MarkerType.Checked
 _NOMARK = QTextBlockFormat.MarkerType.NoMarker
@@ -198,7 +210,63 @@ class _CopyMixin:
         return False
 
 
+def _free_body_size(html: str) -> str:
+    """저장할 때 <body>에 적힌 그때의 기본 글자 크기를 뺀다. 그대로 읽으면 모든 글자가 그 크기로
+    고정되어 확대·축소가 듣지 않는다."""
+    return _BODY_SIZE.sub(r"\1", html, count=1)
+
+
 # ====================================================================== 서식 메모
+class _SizeZoom(QSyntaxHighlighter):
+    """크기가 정해진 글(웹에서 붙인 글 등)도 확대·축소에 맞춰 보이게 한다.
+    화면에 그릴 때만 바꾸므로 저장 내용·복사·되돌리기 기록에는 들어가지 않는다."""
+
+    def __init__(self, doc, scale: float):
+        super().__init__(doc)
+        self.scale = scale
+
+    def highlightBlock(self, text):
+        for start, length, z in self._sizes(self.currentBlock()):
+            self.setFormat(start, length, z)
+
+    def apply_all(self, scale: float) -> None:
+        """문서 전체에 한 번에. rehighlight()는 줄마다 다시 배치해 긴 메모에서 몇 초씩 걸린다."""
+        self.scale = scale
+        doc = self.document()
+        blk = doc.begin()
+        changed = False
+        while blk.isValid():
+            out = []
+            for start, length, z in self._sizes(blk):
+                r = QTextLayout.FormatRange()
+                r.start, r.length, r.format = start, length, z
+                out.append(r)
+            if out or blk.layout().formats():
+                blk.layout().setFormats(out)
+                changed = True
+            blk = blk.next()
+        if changed:
+            doc.markContentsDirty(0, doc.characterCount())
+
+    def _sizes(self, blk):
+        if self.scale == 1:
+            return
+        it = blk.begin()
+        while not it.atEnd():
+            fr = it.fragment()
+            f = fr.charFormat()
+            if not f.isImageFormat():
+                z = QTextCharFormat()
+                if f.hasProperty(QTextFormat.FontPixelSize):
+                    z.setProperty(QTextFormat.FontPixelSize,
+                                  max(1, round(f.intProperty(QTextFormat.FontPixelSize) * self.scale)))
+                elif f.hasProperty(QTextFormat.FontPointSize):
+                    z.setFontPointSize(f.fontPointSize() * self.scale)
+                if z.propertyCount():
+                    yield fr.position() - blk.position(), fr.length(), z
+            it += 1
+
+
 class RichEdit(_CopyMixin, QTextEdit):
     play_video = Signal(str)
 
@@ -211,6 +279,8 @@ class RichEdit(_CopyMixin, QTextEdit):
         self.document().setDocumentMargin(4)
         self.document().setDefaultStyleSheet(DOC_CSS)
         self.document().setIndentWidth(20)
+        self.view_only = False            # 확대·축소로 다시 그리는 중 (내용이 바뀐 것이 아님)
+        self._size_zoom = _SizeZoom(self.document(), self._zoom_scale())
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setTabStopDistance(self.fontMetrics().horizontalAdvance(" ") * 4)
         self.setMouseTracking(True)
@@ -238,6 +308,28 @@ class RichEdit(_CopyMixin, QTextEdit):
                 return
             self.document().setTextWidth(vw)
 
+    def _zoom_scale(self) -> float:
+        return self.host.cfg["font_pt"] / DEFAULTS["font_pt"]
+
+    def apply_zoom(self) -> None:
+        """설정의 글자 크기로 다시 그린다."""
+        self.view_only = True
+        try:
+            self.document().setDefaultFont(body_font(self.host.cfg["font_pt"]))
+            self._size_zoom.apply_all(self._zoom_scale())
+        finally:
+            self.view_only = False
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        # 앱 스타일의 글자 크기(13px)가 입혀질 때 Qt가 본문 기본 글꼴까지 그 크기로 바꾸므로 되돌린다
+        if e.type() in (QEvent.FontChange, QEvent.StyleChange) and hasattr(self, "_size_zoom"):
+            self.view_only = True
+            try:
+                self.document().setDefaultFont(body_font(self.host.cfg["font_pt"]))
+            finally:
+                self.view_only = False
+
     def paintEvent(self, e):
         super().paintEvent(e)
 
@@ -246,7 +338,9 @@ class RichEdit(_CopyMixin, QTextEdit):
 
     # ------------------------------------------------ 그림 이름 (짧은 이름 ↔ data URL)
     def setHtml(self, html: str) -> None:
-        super().setHtml(intern_images(html))
+        self._size_zoom.scale = 1             # 읽는 동안에는 줄마다 하지 않고, 다 읽은 뒤 한 번에
+        super().setHtml(intern_images(_free_body_size(html)))
+        self._size_zoom.apply_all(self._zoom_scale())
 
     def toHtml(self) -> str:
         return expand_images(super().toHtml())
@@ -300,7 +394,7 @@ class RichEdit(_CopyMixin, QTextEdit):
                 return
         if src.hasHtml():
             md = QMimeData()
-            md.setHtml(intern_images(_REMOTE_IMG.sub("", src.html())))  # 인터넷 그림 주소는 열 수 없어 빈 칸이 되므로 뺌
+            md.setHtml(intern_images(_REMOTE_IMG.sub("", _free_body_size(src.html()))))  # 인터넷 그림 주소는 열 수 없어 빈 칸이 되므로 뺌
             if src.hasText():
                 md.setText(src.text())
             super().insertFromMimeData(md)
@@ -646,6 +740,45 @@ class RichEdit(_CopyMixin, QTextEdit):
         f.setFontStrikeOut(not self.fmt_state().fontStrikeOut())
         self.merge_fmt(f)
 
+    def set_text_size(self, step: int):
+        """고른 글의 크기를 기본 크기에 대한 단계로 (0이면 보통). 웹에서 붙은 고정 크기는 지운다."""
+        def sized(f: QTextCharFormat) -> QTextCharFormat:
+            for prop in (*_SIZE_PROPS, QTextFormat.FontSizeAdjustment):
+                f.clearProperty(prop)
+            if step:
+                f.setProperty(QTextFormat.FontSizeAdjustment, step)
+            return f
+        c = self._fmt_target()
+        if not c.hasSelection():
+            self.setCurrentCharFormat(sized(self.currentCharFormat()))
+            return
+        start, end = c.selectionStart(), c.selectionEnd()
+        runs = []
+        blk = self.document().findBlock(start)
+        while blk.isValid() and blk.position() < end:
+            it = blk.begin()
+            while not it.atEnd():
+                fr = it.fragment()
+                a, b = max(start, fr.position()), min(end, fr.position() + fr.length())
+                if a < b and not fr.charFormat().isImageFormat():
+                    runs.append((a, b, fr.charFormat()))
+                it += 1
+            blk = blk.next()
+        c.beginEditBlock()
+        for a, b, f in runs:
+            k = QTextCursor(self.document())
+            k.setPosition(a)
+            k.setPosition(b, QTextCursor.KeepAnchor)
+            k.setCharFormat(sized(f))
+        c.endEditBlock()
+
+    def text_size(self):
+        """지금 글의 크기 단계. 크기가 따로 정해진 글(웹에서 붙인 글)이면 None."""
+        f = self.fmt_state()
+        if any(f.hasProperty(p) for p in _SIZE_PROPS):
+            return None
+        return f.intProperty(QTextFormat.FontSizeAdjustment)
+
     def set_text_color(self, color):
         """None이면 기본 색(테마를 따름)."""
         if color is None:
@@ -803,6 +936,13 @@ class RichEdit(_CopyMixin, QTextEdit):
         act(tr("fmt.italic"), self.toggle_italic, "Ctrl+I", st.fontItalic())
         act(tr("fmt.underline"), self.toggle_underline, "Ctrl+U", st.fontUnderline())
         act(tr("fmt.strike"), self.toggle_strike, "", st.fontStrikeOut())
+        zm = QMenu(tr("fmt.size"), menu)
+        now = self.text_size()
+        for key, step in TEXT_SIZES:
+            a = zm.addAction(tr("size." + key), lambda step=step: self.set_text_size(step))
+            a.setCheckable(True)
+            a.setChecked(step == now)
+        items.append(zm.menuAction())
         cm = QMenu(tr("fmt.color"), menu)
         cm.addAction(self._color_icon(None), tr("color.default"), lambda: self.set_text_color(None))
         for key, col in TEXT_COLORS:
@@ -825,6 +965,19 @@ class RichEdit(_CopyMixin, QTextEdit):
 
 
 # ====================================================================== 텍스트 메모
+class PlainView(QPlainTextEdit):
+    """'일반 텍스트로 보기' 화면."""
+
+    def __init__(self, host):
+        super().__init__(readOnly=True)
+        self.host = host
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if hasattr(self, "host"):
+            keep_font_size(self, e, self.host.cfg["font_pt"])
+
+
 class _LineArea(QWidget):
     def __init__(self, ed):
         super().__init__(ed)
@@ -895,6 +1048,11 @@ class CodeEdit(_CopyMixin, QPlainTextEdit):
         self._update_margin()
         self.hl = None
         self.retheme()
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if self.host is not None:
+            keep_font_size(self, e, self.host.cfg["font_pt"])
 
     def retheme(self):
         dark = getattr(self.host, "t", {}).get("dark", self.palette().base().color().lightness() < 128)

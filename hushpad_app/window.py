@@ -23,7 +23,7 @@ from .common import (APP_NAME, DEFAULTS, LOCAL_DIR, cleanup_share_files, exclude
                      set_clipboard, text_mime)
 from .i18n import tr
 from .dialogs import HistoryDialog, ImportDialog, PassphraseDialog, RemoteViewDialog, SetupDialog
-from .editors import CodeEdit, RichEdit, body_font, mono_font, set_wrap
+from .editors import CodeEdit, PlainView, RichEdit, mono_font, set_wrap
 
 # 분류 색 (이름은 locales의 color.*)
 CAT_COLORS = (("red", "#e5484d"), ("orange", "#f76b15"), ("yellow", "#e2b600"), ("green", "#30a46c"),
@@ -51,7 +51,7 @@ class NoteTab(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         self.stack = QStackedWidget()
         lay.addWidget(self.stack)
-        self.plain_view = QPlainTextEdit(readOnly=True)
+        self.plain_view = PlainView(win)
         self.plain_view.setPlaceholderText("")
         self.cover = QPushButton(objectName="SecretCover")
         self.cover.setCursor(Qt.PointingHandCursor)
@@ -108,7 +108,7 @@ class NoteTab(QWidget):
         self.dirty = False
 
     def _changed(self):
-        if self.loading:
+        if self.loading or getattr(self.edit, "view_only", False):
             return
         self.dirty = True
         # 큰 그림이 든 메모는 저장(암호화)에 잠깐 걸리므로, 쓰는 도중에 자꾸 멈추지 않게 조금 더 쉬었을 때 저장
@@ -1958,7 +1958,7 @@ class MainWindow(QMainWindow):
         for i in range(self.tabs.count()):
             ed = self.tabs.widget(i).edit
             if isinstance(ed, RichEdit):
-                ed.document().setDefaultFont(body_font(self.cfg["font_pt"]))
+                ed.apply_zoom()
             else:
                 ed.setFont(mono_font(self.cfg["font_pt"]))
             self.tabs.widget(i).plain_view.setFont(mono_font(self.cfg["font_pt"]))
