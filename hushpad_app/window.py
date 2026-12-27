@@ -841,10 +841,15 @@ class MainWindow(QMainWindow):
         self.bring_to_front()
         if self.locked:
             return
-        t = self._cur_tab()
-        if t and t.note.is_empty() and not t.note.title:
-            t.edit.setFocus()
-            return
+        # 비어 있는 새 메모가 이미 열려 있으면 또 만들지 않고 그 탭으로 간다 (보고 있는 탭 먼저)
+        for t in [self._cur_tab()] + [self.tabs.widget(i) for i in range(self.tabs.count())]:
+            if t is None:
+                continue
+            t.save()   # 방금 쓴 글이 아직 저장 전이면 빈 메모로 잘못 보지 않게
+            if t.note.is_empty() and not t.note.title:
+                self.open_note(t.note.id)
+                t.edit.setFocus()
+                return
         self.new_note("rich")
 
     def clip_to_note(self):

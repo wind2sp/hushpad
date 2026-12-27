@@ -217,6 +217,34 @@ def run() -> int:
         return "title/category/star/trash"
     check("sync of title, category and trash", scan_meta)
 
+    def quick_note():
+        from .window import MainWindow
+        from PySide6.QtGui import QIcon
+        cfg = Config()
+        cfg["open_tabs"] = []
+        cfg.save = lambda: None
+        s = Store(tmp, key); s.load_all()
+        w = MainWindow(s, cfg, QIcon())
+        w.scan_timer.stop()
+        w.bring_to_front = lambda: None
+        before = set(s.notes)
+        w.quick_note()
+        empty = w._cur_tab().note.id
+        other = w.new_note("rich")
+        other.edit.setPlainText("written")      # 다른 탭을 보고 있고, 아직 저장 전
+        for _ in range(3):
+            w.quick_note()
+            assert w._cur_id() == empty, "empty note not reused"
+        assert len(set(s.notes) - before) == 2, "extra empty notes"
+        w._cur_tab().edit.setPlainText("now used")
+        w.quick_note()
+        assert w._cur_id() not in (empty, other.note.id), "used note reused"
+        assert s.notes[empty].text == "now used"
+        s.purge(set(s.notes) - before)
+        w.deleteLater()
+        return "empty note reused"
+    check("quick note hotkey", quick_note)
+
     def np_parser():
         def uleb(v):
             b = bytearray()
