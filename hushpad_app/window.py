@@ -2345,7 +2345,8 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------ 다른 PC 동기화
     def scan_remote(self):
         changed, removed = self.store.scan()
-        if not changed and not removed:
+        cats = self.store.scan_categories()
+        if not changed and not removed and not cats:
             return
         for nid in changed:
             i = self._tab_index(nid)
@@ -2353,6 +2354,18 @@ class MainWindow(QMainWindow):
                 continue
             t = self.tabs.widget(i)
             remote = self.store.notes[nid]
+            if remote.deleted is not None and t.note.deleted is None:  # 다른 PC에서 휴지통으로 보냄
+                self._close_remote_gone(i)
+                continue
+            if remote.updated == t.note.updated:  # 본문은 그대로, 이름·분류·별표·비밀만 바뀜 — 쓰던 글은 건드리지 않음
+                was_secret = t.note.secret
+                t.note = remote
+                if t.dirty:
+                    t.collect()
+                if remote.secret != was_secret:
+                    t.recover()
+                self._set_tab_look(i)
+                continue
             if t.dirty:  # 양쪽에서 동시에 고침 — 내 쪽을 사본으로 살려 둠
                 t.collect()
                 copy = self.store.create(kind=t.note.kind, text=t.note.text, html=t.note.html,
@@ -2364,16 +2377,20 @@ class MainWindow(QMainWindow):
         for nid in removed:
             i = self._tab_index(nid)
             if i >= 0:
-                t = self.tabs.widget(i)
-                if t.dirty:  # 다른 곳에서 지워졌는데 아직 저장 안 된 고침이 있음 — 새 메모로 살려 둠
-                    t.timer.stop()
-                    t.collect()
-                    copy = self.store.create(kind=t.note.kind, text=t.note.text, html=t.note.html,
-                                             category=t.note.category,
-                                             title=tr("conflict.title", title=t.note.display_title()))
-                    self.status(tr("st.conflict", title=copy.title), 10000)
-                    t.dirty = False
-                self.tabs.removeTab(i)
-                t.deleteLater()
+                self._close_remote_gone(i)
         self._update_empty()
         self.list_timer.start()
+
+    def _close_remote_gone(self, i):
+        """다른 PC에서 지운 메모의 탭을 닫는다. 아직 저장 안 된 고침이 있으면 새 메모로 살려 둔다."""
+        t = self.tabs.widget(i)
+        t.timer.stop()
+        if t.dirty:
+            t.collect()
+            copy = self.store.create(kind=t.note.kind, text=t.note.text, html=t.note.html,
+                                     category=t.note.category,
+                                     title=tr("conflict.title", title=t.note.display_title()))
+            self.status(tr("st.conflict", title=copy.title), 10000)
+            t.dirty = False
+        self.tabs.removeTab(i)
+        t.deleteLater()

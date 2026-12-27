@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 
@@ -162,6 +163,59 @@ def run() -> int:
         changed, removed = b.scan()
         assert n.id in removed
     check("sync scan between two instances", scan)
+
+    def scan_meta():
+        """다른 PC에서 이름·분류·별표·휴지통만 바꿔도(updated 그대로) 켜져 있는 창에 반영되는지."""
+        from .window import MainWindow
+        from PySide6.QtGui import QIcon
+        a = Store(tmp, key); a.load_all()
+        b = Store(tmp, key); b.load_all()
+        cfg = Config()
+        cfg["open_tabs"] = []
+        cfg.save = lambda: None
+        w = MainWindow(b, cfg, QIcon())
+        w.scan_timer.stop()
+        n = a.create(kind="text", text="body", title="old")
+        gone = a.create(kind="text", text="gone", title="gone")
+        w.scan_remote()
+        for x in (n, gone):
+            w.open_note(x.id)
+        tab = w.tabs.widget(w._tab_index(n.id))
+        time.sleep(0.02)
+        n.title, n.category, n.starred = "new", "work", True
+        a.save(n, touch=False, snapshot=False)
+        a.add_category("synced-cat")
+        tab.edit.setPlainText("typing here")          # 이 PC에서는 쓰는 중
+        count = len(b.notes)
+        w.scan_remote()
+        m = b.notes[n.id]
+        assert (m.title, m.category, m.starred) == ("new", "work", True), m.title
+        assert "synced-cat" in b.categories
+        assert len(b.notes) == count, "needless conflict copy"
+        assert tab.edit.toPlainText() == "typing here" and tab.dirty
+        tab.save()
+        a.scan()
+        assert a.notes[n.id].title == "new" and a.notes[n.id].text == "typing here"
+        # 휴지통: 열려 있던 탭이 닫히고, 되살리면 다시 보인다
+        a.trash([gone.id])
+        w.scan_remote()
+        assert b.notes[gone.id].deleted and w._tab_index(gone.id) < 0
+        a.restore([gone.id])
+        w.scan_remote()
+        assert b.notes[gone.id].deleted is None
+        # 쓰던 메모가 다른 PC에서 휴지통으로 가면 쓰던 글은 새 메모로 남는다
+        tab.edit.setPlainText("keep me")
+        a.trash([n.id])
+        w.scan_remote()
+        assert b.notes[n.id].deleted
+        assert any(x.text == "keep me" and x.deleted is None for x in b.notes.values()), "typed text lost"
+        assert w.store.scan() == ([], [])
+        ids = [n.id, gone.id] + [x.id for x in b.notes.values() if x.text == "keep me"]
+        b.purge(ids)
+        b.remove_category("synced-cat")
+        w.deleteLater()
+        return "title/category/star/trash"
+    check("sync of title, category and trash", scan_meta)
 
     def np_parser():
         def uleb(v):

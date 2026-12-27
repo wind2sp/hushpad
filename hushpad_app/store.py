@@ -137,6 +137,7 @@ class Store:
             d.mkdir(parents=True, exist_ok=True)
         self.notes: dict[str, Note] = {}
         self._mtimes: dict[str, int] = {}
+        self._cat_mtimes: dict[str, int] = {}
         self._last_snap: dict[str, float] = {}
         self.broken: list[str] = []
         self.categories: list[str] = []
@@ -186,7 +187,8 @@ class Store:
                 continue  # 아직 쓰는 중이거나 다른 암호 — 다음 검사 때 다시
             self._mtimes[nid] = m
             old = self.notes.get(nid)
-            if old is not None and note.updated <= old.updated:
+            # 이름·분류·별표·휴지통은 updated를 바꾸지 않으므로, 시각이 같아도 내용이 다르면 바뀐 것이다
+            if old is not None and (note.updated < old.updated or note == old):
                 continue
             self.notes[nid] = note
             changed.append(nid)
@@ -195,6 +197,23 @@ class Store:
             self.notes.pop(nid, None)
             self._mtimes.pop(nid, None)
         return changed, removed
+
+    def scan_categories(self) -> bool:
+        """다른 PC에서 바꾼 분류 목록·색을 다시 읽는다. 읽지 못하면 지금 것을 그대로 둔다."""
+        changed = False
+        for f, attr, aad in ((self.cat_file, "categories", b"cats"), (self.color_file, "cat_colors", b"catcolors")):
+            try:
+                m = f.stat().st_mtime_ns
+                if self._cat_mtimes.get(attr) == m:
+                    continue
+                value = json.loads(crypto.unseal(self.key, f.read_bytes(), aad))
+            except Exception:
+                continue
+            self._cat_mtimes[attr] = m
+            if value != getattr(self, attr):
+                setattr(self, attr, value)
+                changed = True
+        return changed
 
     # ------------------------------------------------------------쓰기
     def save(self, note: Note, touch: bool = True, snapshot: bool = True) -> None:
